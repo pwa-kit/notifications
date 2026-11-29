@@ -1,0 +1,15 @@
+services:
+  notifications:
+    build: .
+    image: ghcr.io/pwa-kit/notifications:local
+    restart: unless-stopped
+    command: ["-config", "/etc/notifications/config.yaml"]
+    volumes:
+      - notifications-data:/data
+      - ./config.example.yaml:/etc/notifications/config.yaml:ro
+    ports:
+      - "8080:8080"
+      - "127.0.0.1:9090:9090"
+
+volumes:
+  notifications-data:

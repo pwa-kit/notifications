@@ -1,0 +1,364 @@
+openapi: 3.0.3
+info:
+  title: pwa-kit notifications browser API
+  version: 1.0.0
+  description: Browser-facing API for Web Push application configuration and subscriptions.
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      summary: Check process liveness.
+      responses:
+        '200':
+          description: The process is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /readyz:
+    get:
+      operationId: getReadiness
+      summary: Check service readiness.
+      responses:
+        '200':
+          description: The service is ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/applications/{application}/config:
+    parameters:
+      - $ref: '#/components/parameters/Application'
+    get:
+      operationId: getApplicationConfig
+      summary: Read public Web Push configuration for an application.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '200':
+          description: Public application configuration.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AccessControlAllowOrigin'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationConfigResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    options:
+      operationId: preflightApplicationConfig
+      summary: Check CORS access for application configuration.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '204':
+          $ref: '#/components/responses/Preflight'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/applications/{application}/subscriptions:
+    parameters:
+      - $ref: '#/components/parameters/Application'
+    post:
+      operationId: registerSubscription
+      summary: Register or refresh a browser Push API subscription.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterSubscriptionRequest'
+      responses:
+        '200':
+          description: The subscription was registered or refreshed.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AccessControlAllowOrigin'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterSubscriptionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+    options:
+      operationId: preflightRegisterSubscription
+      summary: Check CORS access for subscription registration.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '204':
+          $ref: '#/components/responses/Preflight'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/applications/{application}/subscriptions/{id}/topics:
+    parameters:
+      - $ref: '#/components/parameters/Application'
+      - $ref: '#/components/parameters/SubscriptionID'
+    put:
+      operationId: updateSubscriptionTopics
+      summary: Replace topic routing for a subscription.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSubscriptionTopicsRequest'
+      responses:
+        '204':
+          description: Topic routing was updated.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AccessControlAllowOrigin'
+            Vary:
+              $ref: '#/components/headers/Vary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+    options:
+      operationId: preflightUpdateSubscriptionTopics
+      summary: Check CORS access for topic updates.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '204':
+          $ref: '#/components/responses/Preflight'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/applications/{application}/subscriptions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Application'
+      - $ref: '#/components/parameters/SubscriptionID'
+    delete:
+      operationId: deleteSubscription
+      summary: Delete a subscription.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '204':
+          description: The subscription does not exist anymore.
+          headers:
+            Access-Control-Allow-Origin:
+              $ref: '#/components/headers/AccessControlAllowOrigin'
+            Vary:
+              $ref: '#/components/headers/Vary'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    options:
+      operationId: preflightDeleteSubscription
+      summary: Check CORS access for subscription deletion.
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '204':
+          $ref: '#/components/responses/Preflight'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  parameters:
+    Application:
+      name: application
+      in: path
+      required: true
+      schema:
+        type: string
+    SubscriptionID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      schema:
+        type: string
+  headers:
+    AccessControlAllowOrigin:
+      description: Exact configured origin accepted for the application.
+      schema:
+        type: string
+    Vary:
+      description: Indicates that the response varies by Origin.
+      schema:
+        type: string
+  responses:
+    Preflight:
+      description: The origin is accepted.
+      headers:
+        Access-Control-Allow-Origin:
+          $ref: '#/components/headers/AccessControlAllowOrigin'
+        Access-Control-Allow-Methods:
+          description: Methods accepted by the browser API.
+          schema:
+            type: string
+        Access-Control-Allow-Headers:
+          description: Request headers accepted by the browser API.
+          schema:
+            type: string
+        Access-Control-Max-Age:
+          description: Number of seconds for which the preflight result may be cached.
+          schema:
+            type: string
+        Vary:
+          $ref: '#/components/headers/Vary'
+    BadRequest:
+      description: The request is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: The origin is rejected or the application is disabled.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: The application or subscription was not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable:
+      description: The service is not ready.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedMediaType:
+      description: The request content type is not application/json.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    ReadinessResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ready]
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+    ApplicationConfigResponse:
+      type: object
+      additionalProperties: false
+      required: [application, name, scope, vapidPublicKey]
+      properties:
+        application:
+          type: string
+        name:
+          type: string
+        scope:
+          type: string
+        vapidPublicKey:
+          type: string
+    RegisterSubscriptionRequest:
+      type: object
+      additionalProperties: false
+      required: [subscription, allTopics, topics]
+      properties:
+        subscription:
+          $ref: '#/components/schemas/PushSubscription'
+        allTopics:
+          type: boolean
+        topics:
+          $ref: '#/components/schemas/Topics'
+    PushSubscription:
+      type: object
+      additionalProperties: false
+      required: [endpoint, expirationTime, keys]
+      properties:
+        endpoint:
+          type: string
+          maxLength: 4096
+        expirationTime:
+          type: number
+          format: double
+          nullable: true
+        keys:
+          $ref: '#/components/schemas/PushSubscriptionKeys'
+    PushSubscriptionKeys:
+      type: object
+      additionalProperties: false
+      required: [p256dh, auth]
+      properties:
+        p256dh:
+          type: string
+          minLength: 16
+          maxLength: 512
+        auth:
+          type: string
+          minLength: 8
+          maxLength: 256
+    RegisterSubscriptionResponse:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: string
+    UpdateSubscriptionTopicsRequest:
+      type: object
+      additionalProperties: false
+      required: [allTopics, topics]
+      properties:
+        allTopics:
+          type: boolean
+        topics:
+          $ref: '#/components/schemas/Topics'
+    Topics:
+      type: array
+      uniqueItems: true
+      items:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9._-]{0,127}$'

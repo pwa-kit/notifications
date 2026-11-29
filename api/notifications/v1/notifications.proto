@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package notifications.v1;
+
+option go_package = "github.com/pwa-kit/notifications/pkg/grpc-api;notificationsv1";
+
+service Notifications {
+  rpc Publish(PublishRequest) returns (PublishResponse);
+}
+
+message PublishRequest {
+  string application = 1;
+  string message_id = 2;
+  oneof target {
+    string topic = 3;
+    Broadcast broadcast = 4;
+  }
+  Notification notification = 5;
+  DeliveryOptions delivery = 6;
+}
+
+message Broadcast {}
+
+message Notification {
+  string title = 1;
+  string body = 2;
+  string url = 3;
+  optional string icon = 4;
+  optional string badge = 5;
+  optional string tag = 6;
+  optional string lang = 7;
+  repeated Action actions = 8;
+}
+
+message Action {
+  string id = 1;
+  string title = 2;
+  string url = 3;
+}
+
+message DeliveryOptions {
+  uint32 ttl = 1;
+  Urgency urgency = 2;
+  optional string collapse_key = 3;
+}
+
+enum Urgency {
+  URGENCY_UNSPECIFIED = 0;
+  URGENCY_VERY_LOW = 1;
+  URGENCY_LOW = 2;
+  URGENCY_NORMAL = 3;
+  URGENCY_HIGH = 4;
+}
+
+message PublishResponse {
+  uint64 matched = 1;
+  uint64 accepted = 2;
+  uint64 removed = 3;
+  uint64 failed = 4;
+}

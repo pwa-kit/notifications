@@ -1,0 +1,27 @@
+http:
+  address: ":8080"
+  max_body_bytes: 16384
+
+grpc:
+  address: ":9090"
+
+database:
+  path: "/data/notifications.db"
+
+vapid:
+  subject: "mailto:admin@example.com"
+
+delivery:
+  concurrency: 16
+  request_timeout: "10s"
+  max_retries: 2
+  max_payload_bytes: 3800
+
+shutdown_timeout: "15s"
+
+applications:
+  - key: "example"
+    name: "Example App"
+    origin: "https://example.com"
+    scope: "/"
+    enabled: true
