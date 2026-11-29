@@ -60,6 +60,16 @@ func perform(handler http.Handler, method, path, origin string, body []byte) *ht
 
 func TestHTTPAPIRegistrationTopicsDeleteAndOrigin(t *testing.T) {
 	handler, store, app := setupHTTP(t)
+	sameOrigin := perform(handler, http.MethodGet, "/v1/applications/app/config", "", nil)
+	if sameOrigin.Code != http.StatusOK {
+		t.Fatalf("same-origin config status %d: %s", sameOrigin.Code, sameOrigin.Body.String())
+	}
+	if sameOrigin.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("same-origin config unexpectedly returned a CORS origin")
+	}
+	if sameOrigin.Header().Get("Vary") != "Origin" {
+		t.Fatal("same-origin config response does not vary by Origin")
+	}
 	if rec := perform(handler, http.MethodGet, "/v1/applications/app/config", "https://evil.example", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("wrong origin status %d", rec.Code)
 	}
@@ -78,6 +88,9 @@ func TestHTTPAPIRegistrationTopicsDeleteAndOrigin(t *testing.T) {
 		t.Fatal("config leaked private data")
 	}
 	body := []byte(`{"subscription":{"endpoint":"https://push.example/one","expirationTime":null,"keys":{"p256dh":"long-enough-p256dh-key","auth":"long-auth-key"}},"allTopics":false,"topics":["updates"]}`)
+	if rec = perform(handler, http.MethodPost, "/v1/applications/app/subscriptions", "", body); rec.Code != http.StatusForbidden {
+		t.Fatalf("missing mutation origin status %d", rec.Code)
+	}
 	rec = perform(handler, http.MethodPost, "/v1/applications/app/subscriptions", "https://app.example", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("register status %d: %s", rec.Code, rec.Body.String())

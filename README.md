@@ -54,7 +54,7 @@ The committed OpenAPI contract is [`api/api-server.yaml`](api/api-server.yaml). 
 client, server and schema types are published as the standalone module
 `github.com/pwa-kit/notifications/pkg/rest-api`. Run `make gen` after changing the contract.
 
-Every application endpoint requires an exact `Origin` header matching the configured origin. Responses never use wildcard CORS.
+State-changing application endpoints and preflight requests require an exact `Origin` header matching the configured origin. The public configuration endpoint also validates `Origin` when the browser sends it, while allowing the header to be absent on same-origin `GET` requests. Responses never use wildcard CORS.
 
 ### Public configuration
 

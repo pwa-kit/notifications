@@ -69,8 +69,9 @@ func (s *Server) GetApplicationConfig(ctx context.Context, params restapi.GetApp
 	if err != nil {
 		return nil, err
 	}
+	origin, hasOrigin := params.Origin.Get()
 	return &restapi.ApplicationConfigResponseHeaders{
-		AccessControlAllowOrigin: restapi.NewOptString(params.Origin),
+		AccessControlAllowOrigin: restapi.OptString{Value: origin, Set: hasOrigin},
 		Vary:                     restapi.NewOptString("Origin"),
 		Response: restapi.ApplicationConfigResponse{
 			Application:    app.Key,
@@ -171,7 +172,8 @@ func preflight(origin string) *restapi.Preflight {
 
 func (s *Server) authorizeApplication(findRoute func(string, string) (restapi.Route, bool), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := findRoute(r.Method, r.URL.Path); !ok {
+		route, ok := findRoute(r.Method, r.URL.Path)
+		if !ok {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -187,11 +189,17 @@ func (s *Server) authorizeApplication(findRoute func(string, string) (restapi.Ro
 			return
 		}
 		origin := r.Header.Get("Origin")
-		if origin == "" || origin != app.Origin {
+		if origin == "" && route.Name() != restapi.GetApplicationConfigOperation {
 			genericError(w, http.StatusForbidden, "origin rejected")
 			return
 		}
-		w.Header().Set("Access-Control-Allow-Origin", app.Origin)
+		if origin != "" && origin != app.Origin {
+			genericError(w, http.StatusForbidden, "origin rejected")
+			return
+		}
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", app.Origin)
+		}
 		w.Header().Set("Vary", "Origin")
 		ctx := context.WithValue(r.Context(), applicationContextKey{}, app)
 		next.ServeHTTP(w, r.WithContext(ctx))

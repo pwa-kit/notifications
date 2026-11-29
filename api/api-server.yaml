@@ -35,7 +35,7 @@ paths:
       operationId: getApplicationConfig
       summary: Read public Web Push configuration for an application.
       parameters:
-        - $ref: '#/components/parameters/Origin'
+        - $ref: '#/components/parameters/OptionalOrigin'
       responses:
         '200':
           description: Public application configuration.
@@ -204,6 +204,13 @@ components:
       name: Origin
       in: header
       required: true
+      schema:
+        type: string
+    OptionalOrigin:
+      name: Origin
+      in: header
+      required: false
+      description: Present on cross-origin requests and omitted by browsers for same-origin GET requests.
       schema:
         type: string
   headers:
