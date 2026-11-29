@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package notifications.v1;
 
-option go_package = "github.com/pwa-kit/notifications/gen/notifications/v1;notificationsv1";
+option go_package = "github.com/pwa-kit/notifications/pkg/grpc-api;notificationsv1";
 
 service Notifications {
   rpc Publish(PublishRequest) returns (PublishResponse);

@@ -7,7 +7,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	notificationsv1 "github.com/pwa-kit/notifications/gen/notifications/v1"
+	notificationsv1 "github.com/pwa-kit/notifications/pkg/grpc-api"
 	"github.com/pwa-kit/notifications/internal/application"
 	"github.com/pwa-kit/notifications/internal/domain"
 )

@@ -563,7 +563,7 @@ const file_notifications_v1_notifications_proto_rawDesc = "" +
 	"\x0eURGENCY_NORMAL\x10\x03\x12\x10\n" +
 	"\fURGENCY_HIGH\x10\x042_\n" +
 	"\rNotifications\x12N\n" +
-	"\aPublish\x12 .notifications.v1.PublishRequest\x1a!.notifications.v1.PublishResponseBGZEgithub.com/pwa-kit/notifications/gen/notifications/v1;notificationsv1b\x06proto3"
+	"\aPublish\x12 .notifications.v1.PublishRequest\x1a!.notifications.v1.PublishResponseB?Z=github.com/pwa-kit/notifications/pkg/grpc-api;notificationsv1b\x06proto3"
 
 var (
 	file_notifications_v1_notifications_proto_rawDescOnce sync.Once

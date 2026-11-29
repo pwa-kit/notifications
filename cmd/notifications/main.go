@@ -17,7 +17,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 
-	notificationsv1 "github.com/pwa-kit/notifications/gen/notifications/v1"
+	notificationsv1 "github.com/pwa-kit/notifications/pkg/grpc-api"
 	"github.com/pwa-kit/notifications/internal/application"
 	"github.com/pwa-kit/notifications/internal/config"
 	"github.com/pwa-kit/notifications/internal/observability"
