@@ -106,6 +106,9 @@ See [`examples/register.js`](examples/register.js) for registration and topic up
 
 The committed protobuf contract is [`api/notifications/v1/notifications.proto`](api/notifications/v1/notifications.proto). A topic publish example using `grpcurl`:
 
+Generated Go client and server types are published as the standalone module
+`github.com/pwa-kit/notifications/pkg/grpc-api`, so consumers do not need to depend on the service module.
+
 ```sh
 grpcurl -plaintext -import-path api -proto notifications/v1/notifications.proto -d '{
   "application":"schoolservices",

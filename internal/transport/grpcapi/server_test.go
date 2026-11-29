@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	notificationsv1 "github.com/pwa-kit/notifications/gen/notifications/v1"
+	notificationsv1 "github.com/pwa-kit/notifications/pkg/grpc-api"
 	"github.com/pwa-kit/notifications/internal/application"
 	"github.com/pwa-kit/notifications/internal/config"
 	"github.com/pwa-kit/notifications/internal/domain"
