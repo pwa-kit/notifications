@@ -177,7 +177,8 @@ func decodeDeleteSubscriptionParams(args [2]string, argsEscaped bool, r *http.Re
 
 // GetApplicationConfigParams is parameters of getApplicationConfig operation.
 type GetApplicationConfigParams struct {
-	Origin      string
+	// Present on cross-origin requests and omitted by browsers for same-origin GET requests.
+	Origin      OptString `json:",omitempty,omitzero"`
 	Application string
 }
 
@@ -187,7 +188,9 @@ func unpackGetApplicationConfigParams(packed middleware.Parameters) (params GetA
 			Name: "Origin",
 			In:   "header",
 		}
-		params.Origin = packed[key].(string)
+		if v, ok := packed[key]; ok {
+			params.Origin = v.(OptString)
+		}
 	}
 	{
 		key := middleware.ParameterKey{
@@ -209,23 +212,28 @@ func decodeGetApplicationConfigParams(args [1]string, argsEscaped bool, r *http.
 		}
 		if err := h.HasParam(cfg); err == nil {
 			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
-				val, err := d.DecodeValue()
-				if err != nil {
+				var paramsDotOriginVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotOriginVal = c
+					return nil
+				}(); err != nil {
 					return err
 				}
-
-				c, err := conv.ToString(val)
-				if err != nil {
-					return err
-				}
-
-				params.Origin = c
+				params.Origin.SetTo(paramsDotOriginVal)
 				return nil
 			}); err != nil {
 				return err
 			}
-		} else {
-			return err
 		}
 		return nil
 	}(); err != nil {

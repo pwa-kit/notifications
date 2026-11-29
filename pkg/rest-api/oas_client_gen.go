@@ -337,7 +337,10 @@ func (c *Client) sendGetApplicationConfig(ctx context.Context, params GetApplica
 			Explode: false,
 		}
 		if err := h.EncodeParam(cfg, func(e uri.Encoder) error {
-			return e.EncodeValue(conv.StringToString(params.Origin))
+			if val, ok := params.Origin.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
 		}); err != nil {
 			return res, errors.Wrap(err, "encode header")
 		}
