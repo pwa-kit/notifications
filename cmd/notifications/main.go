@@ -17,7 +17,6 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 
-	notificationsv1 "github.com/pwa-kit/notifications/pkg/grpc-api"
 	"github.com/pwa-kit/notifications/internal/application"
 	"github.com/pwa-kit/notifications/internal/config"
 	"github.com/pwa-kit/notifications/internal/observability"
@@ -25,6 +24,7 @@ import (
 	"github.com/pwa-kit/notifications/internal/transport/grpcapi"
 	"github.com/pwa-kit/notifications/internal/transport/httpapi"
 	pushsender "github.com/pwa-kit/notifications/internal/webpush"
+	notificationsv1 "github.com/pwa-kit/notifications/pkg/grpc-api"
 )
 
 func main() {
@@ -78,7 +78,13 @@ func run(parent context.Context, configPath string, logger *slog.Logger) error {
 		httpListener.Close()
 		return fmt.Errorf("listen gRPC: %w", err)
 	}
-	httpServer := &http.Server{Handler: httpapi.New(service, cfg.HTTP.MaxBodyBytes, logger, func(r *http.Request) error { return store.Ping(r.Context()) }), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	httpHandler, err := httpapi.New(service, cfg.HTTP.MaxBodyBytes, logger, store.Ping)
+	if err != nil {
+		httpListener.Close()
+		grpcListener.Close()
+		return err
+	}
+	httpServer := &http.Server{Handler: httpHandler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	grpcServer := grpc.NewServer(grpc.StatsHandler(otelgrpc.NewServerHandler()), grpc.UnaryInterceptor(observability.UnaryServerInterceptor()))
 	notificationsv1.RegisterNotificationsServer(grpcServer, grpcapi.New(service))
 	errCh := make(chan error, 2)

@@ -50,6 +50,10 @@ A missing application is inserted and receives a generated VAPID pair. Later cha
 
 ## Browser HTTP API
 
+The committed OpenAPI contract is [`api/api-server.yaml`](api/api-server.yaml). The `ogen`-generated
+client, server and schema types are published as the standalone module
+`github.com/pwa-kit/notifications/pkg/rest-api`. Run `make gen` after changing the contract.
+
 Every application endpoint requires an exact `Origin` header matching the configured origin. Responses never use wildcard CORS.
 
 ### Public configuration

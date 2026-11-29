@@ -1,195 +1,275 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/ogen-go/ogen/ogenerrors"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/pwa-kit/notifications/internal/application"
 	"github.com/pwa-kit/notifications/internal/domain"
 	"github.com/pwa-kit/notifications/internal/repository"
+	restapi "github.com/pwa-kit/notifications/pkg/rest-api"
 )
 
 type Server struct {
 	service *application.Service
 	maxBody int64
 	logger  *slog.Logger
-	ready   func(*http.Request) error
+	ready   func(context.Context) error
 }
 
-func New(service *application.Service, maxBody int64, logger *slog.Logger, ready func(*http.Request) error) http.Handler {
+var _ restapi.Handler = (*Server)(nil)
+
+type applicationContextKey struct{}
+
+type statusError struct {
+	status  int
+	message string
+	err     error
+}
+
+func (e *statusError) Error() string { return e.err.Error() }
+func (e *statusError) Unwrap() error { return e.err }
+
+func New(service *application.Service, maxBody int64, logger *slog.Logger, ready func(context.Context) error) (http.Handler, error) {
 	s := &Server{service: service, maxBody: maxBody, logger: logger, ready: ready}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", s.health)
-	mux.HandleFunc("GET /readyz", s.readiness)
-	mux.HandleFunc("GET /v1/applications/{application}/config", s.config)
-	mux.HandleFunc("OPTIONS /v1/applications/{application}/config", s.preflight)
-	mux.HandleFunc("POST /v1/applications/{application}/subscriptions", s.register)
-	mux.HandleFunc("OPTIONS /v1/applications/{application}/subscriptions", s.preflight)
-	mux.HandleFunc("PUT /v1/applications/{application}/subscriptions/{id}/topics", s.topics)
-	mux.HandleFunc("OPTIONS /v1/applications/{application}/subscriptions/{id}/topics", s.preflight)
-	mux.HandleFunc("DELETE /v1/applications/{application}/subscriptions/{id}", s.delete)
-	mux.HandleFunc("OPTIONS /v1/applications/{application}/subscriptions/{id}", s.preflight)
-	return otelhttp.NewHandler(s.recover(mux), "http.server")
+	api, err := restapi.NewServer(s, restapi.WithErrorHandler(s.handleHTTPError))
+	if err != nil {
+		return nil, fmt.Errorf("build ogen API server: %w", err)
+	}
+
+	var handler http.Handler = api
+	handler = s.limitBody(handler)
+	handler = s.authorizeApplication(api.FindRoute, handler)
+	handler = s.recover(handler)
+	return otelhttp.NewHandler(handler, "http.server"), nil
 }
 
-type pushSubscriptionJSON struct {
-	Endpoint       string   `json:"endpoint"`
-	ExpirationTime *float64 `json:"expirationTime"`
-	Keys           struct {
-		P256dh string `json:"p256dh"`
-		Auth   string `json:"auth"`
-	} `json:"keys"`
-}
-type registerRequest struct {
-	Subscription pushSubscriptionJSON `json:"subscription"`
-	AllTopics    bool                 `json:"allTopics"`
-	Topics       []string             `json:"topics"`
-}
-type topicsRequest struct {
-	AllTopics bool     `json:"allTopics"`
-	Topics    []string `json:"topics"`
+func (s *Server) GetHealth(context.Context) (*restapi.HealthResponse, error) {
+	return &restapi.HealthResponse{Status: restapi.HealthResponseStatusOk}, nil
 }
 
-func (s *Server) config(w http.ResponseWriter, r *http.Request) {
-	app, ok := s.authorize(w, r)
-	if !ok {
-		return
+func (s *Server) GetReadiness(ctx context.Context) (restapi.GetReadinessRes, error) {
+	if err := s.ready(ctx); err != nil {
+		return &restapi.ErrorResponse{Error: "not ready"}, nil
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"application": app.Key, "name": app.Name, "scope": app.Scope, "vapidPublicKey": app.VAPIDPublicKey})
+	return &restapi.ReadinessResponse{Status: restapi.ReadinessResponseStatusReady}, nil
 }
 
-func (s *Server) register(w http.ResponseWriter, r *http.Request) {
-	app, ok := s.authorize(w, r)
-	if !ok {
-		return
+func (s *Server) GetApplicationConfig(ctx context.Context, params restapi.GetApplicationConfigParams) (restapi.GetApplicationConfigRes, error) {
+	app, err := applicationFromContext(ctx)
+	if err != nil {
+		return nil, err
 	}
-	var body registerRequest
-	if !s.decode(w, r, &body) {
-		return
+	return &restapi.ApplicationConfigResponseHeaders{
+		AccessControlAllowOrigin: restapi.NewOptString(params.Origin),
+		Vary:                     restapi.NewOptString("Origin"),
+		Response: restapi.ApplicationConfigResponse{
+			Application:    app.Key,
+			Name:           app.Name,
+			Scope:          app.Scope,
+			VapidPublicKey: app.VAPIDPublicKey,
+		},
+	}, nil
+}
+
+func (s *Server) RegisterSubscription(ctx context.Context, req *restapi.RegisterSubscriptionRequest, params restapi.RegisterSubscriptionParams) (restapi.RegisterSubscriptionRes, error) {
+	app, err := applicationFromContext(ctx)
+	if err != nil {
+		return nil, err
 	}
+
 	var expiration *time.Time
-	if body.Subscription.ExpirationTime != nil {
-		if *body.Subscription.ExpirationTime <= 0 {
-			genericError(w, http.StatusBadRequest, "invalid request")
-			return
+	if value, ok := req.Subscription.ExpirationTime.Get(); ok {
+		if value <= 0 {
+			return nil, invalidRequest(errors.New("expiration time must be positive"))
 		}
-		t := time.UnixMilli(int64(*body.Subscription.ExpirationTime)).UTC()
+		t := time.UnixMilli(int64(value)).UTC()
 		expiration = &t
 	}
-	sub, err := s.service.Register(r.Context(), app, domain.SubscriptionInput{Endpoint: body.Subscription.Endpoint, P256dh: body.Subscription.Keys.P256dh, Auth: body.Subscription.Keys.Auth, ExpirationTime: expiration, AllTopics: body.AllTopics, Topics: body.Topics})
+
+	subscription, err := s.service.Register(ctx, app, domain.SubscriptionInput{
+		Endpoint:       req.Subscription.Endpoint,
+		P256dh:         req.Subscription.Keys.P256dh,
+		Auth:           req.Subscription.Keys.Auth,
+		ExpirationTime: expiration,
+		AllTopics:      req.AllTopics,
+		Topics:         []string(req.Topics),
+	})
 	if err != nil {
-		s.handleError(w, err)
-		return
+		return nil, s.applicationError(err)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"id": sub.PublicID})
+
+	return &restapi.RegisterSubscriptionResponseHeaders{
+		AccessControlAllowOrigin: restapi.NewOptString(params.Origin),
+		Vary:                     restapi.NewOptString("Origin"),
+		Response:                 restapi.RegisterSubscriptionResponse{ID: subscription.PublicID},
+	}, nil
 }
 
-func (s *Server) topics(w http.ResponseWriter, r *http.Request) {
-	app, ok := s.authorize(w, r)
-	if !ok {
-		return
-	}
-	var body topicsRequest
-	if !s.decode(w, r, &body) {
-		return
-	}
-	if err := s.service.UpdateTopics(r.Context(), app, r.PathValue("id"), body.AllTopics, body.Topics); err != nil {
-		s.handleError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
-	app, ok := s.authorize(w, r)
-	if !ok {
-		return
-	}
-	if err := s.service.Delete(r.Context(), app, r.PathValue("id")); err != nil {
-		s.handleError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) authorize(w http.ResponseWriter, r *http.Request) (domain.Application, bool) {
-	app, err := s.service.Application(r.Context(), r.PathValue("application"))
+func (s *Server) UpdateSubscriptionTopics(ctx context.Context, req *restapi.UpdateSubscriptionTopicsRequest, params restapi.UpdateSubscriptionTopicsParams) (restapi.UpdateSubscriptionTopicsRes, error) {
+	app, err := applicationFromContext(ctx)
 	if err != nil {
-		s.handleError(w, err)
-		return domain.Application{}, false
+		return nil, err
 	}
-	origin := r.Header.Get("Origin")
-	if origin == "" || origin != app.Origin {
-		genericError(w, http.StatusForbidden, "origin rejected")
-		return domain.Application{}, false
+	if err := s.service.UpdateTopics(ctx, app, params.ID, req.AllTopics, []string(req.Topics)); err != nil {
+		return nil, s.applicationError(err)
 	}
-	w.Header().Set("Access-Control-Allow-Origin", app.Origin)
-	w.Header().Set("Vary", "Origin")
-	return app, true
+	return &restapi.UpdateSubscriptionTopicsNoContent{
+		AccessControlAllowOrigin: restapi.NewOptString(params.Origin),
+		Vary:                     restapi.NewOptString("Origin"),
+	}, nil
 }
 
-func (s *Server) preflight(w http.ResponseWriter, r *http.Request) {
-	_, ok := s.authorize(w, r)
+func (s *Server) DeleteSubscription(ctx context.Context, params restapi.DeleteSubscriptionParams) (restapi.DeleteSubscriptionRes, error) {
+	app, err := applicationFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.service.Delete(ctx, app, params.ID); err != nil {
+		return nil, s.applicationError(err)
+	}
+	return &restapi.DeleteSubscriptionNoContent{
+		AccessControlAllowOrigin: restapi.NewOptString(params.Origin),
+		Vary:                     restapi.NewOptString("Origin"),
+	}, nil
+}
+
+func (*Server) PreflightApplicationConfig(_ context.Context, params restapi.PreflightApplicationConfigParams) (restapi.PreflightApplicationConfigRes, error) {
+	return preflight(params.Origin), nil
+}
+
+func (*Server) PreflightRegisterSubscription(_ context.Context, params restapi.PreflightRegisterSubscriptionParams) (restapi.PreflightRegisterSubscriptionRes, error) {
+	return preflight(params.Origin), nil
+}
+
+func (*Server) PreflightUpdateSubscriptionTopics(_ context.Context, params restapi.PreflightUpdateSubscriptionTopicsParams) (restapi.PreflightUpdateSubscriptionTopicsRes, error) {
+	return preflight(params.Origin), nil
+}
+
+func (*Server) PreflightDeleteSubscription(_ context.Context, params restapi.PreflightDeleteSubscriptionParams) (restapi.PreflightDeleteSubscriptionRes, error) {
+	return preflight(params.Origin), nil
+}
+
+func preflight(origin string) *restapi.Preflight {
+	return &restapi.Preflight{
+		AccessControlAllowOrigin:  restapi.NewOptString(origin),
+		AccessControlAllowMethods: restapi.NewOptString("GET, POST, PUT, DELETE, OPTIONS"),
+		AccessControlAllowHeaders: restapi.NewOptString("Content-Type"),
+		AccessControlMaxAge:       restapi.NewOptString("600"),
+		Vary:                      restapi.NewOptString("Origin"),
+	}
+}
+
+func (s *Server) authorizeApplication(findRoute func(string, string) (restapi.Route, bool), next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := findRoute(r.Method, r.URL.Path); !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		key, ok := applicationKey(r.URL.Path)
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		app, err := s.service.Application(r.Context(), key)
+		if err != nil {
+			s.writeApplicationError(w, err)
+			return
+		}
+		origin := r.Header.Get("Origin")
+		if origin == "" || origin != app.Origin {
+			genericError(w, http.StatusForbidden, "origin rejected")
+			return
+		}
+		w.Header().Set("Access-Control-Allow-Origin", app.Origin)
+		w.Header().Set("Vary", "Origin")
+		ctx := context.WithValue(r.Context(), applicationContextKey{}, app)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func applicationKey(path string) (string, bool) {
+	const prefix = "/v1/applications/"
+	if !strings.HasPrefix(path, prefix) {
+		return "", false
+	}
+	key, _, ok := strings.Cut(strings.TrimPrefix(path, prefix), "/")
+	return key, ok && key != ""
+}
+
+func applicationFromContext(ctx context.Context) (domain.Application, error) {
+	app, ok := ctx.Value(applicationContextKey{}).(domain.Application)
 	if !ok {
-		return
+		return domain.Application{}, errors.New("authorized application is missing from request context")
 	}
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-	w.Header().Set("Access-Control-Max-Age", "600")
-	w.WriteHeader(http.StatusNoContent)
+	return app, nil
 }
 
-func (s *Server) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
-		genericError(w, http.StatusUnsupportedMediaType, "application/json required")
-		return false
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, s.maxBody)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		genericError(w, http.StatusBadRequest, "invalid request")
-		return false
-	}
-	var extra any
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		genericError(w, http.StatusBadRequest, "invalid request")
-		return false
-	}
-	return true
+func (s *Server) limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, s.maxBody)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
-func (s *Server) handleError(w http.ResponseWriter, err error) {
+func (s *Server) applicationError(err error) error {
 	switch {
 	case errors.Is(err, application.ErrApplicationNotFound), errors.Is(err, repository.ErrNotFound):
-		genericError(w, http.StatusNotFound, "not found")
+		return &statusError{status: http.StatusNotFound, message: "not found", err: err}
 	case errors.Is(err, application.ErrApplicationDisabled):
-		genericError(w, http.StatusForbidden, "application disabled")
+		return &statusError{status: http.StatusForbidden, message: "application disabled", err: err}
 	case errors.Is(err, application.ErrInvalidArgument):
-		genericError(w, http.StatusBadRequest, "invalid request")
+		return invalidRequest(err)
 	default:
-		s.logger.Error("HTTP request failed", "error_type", "internal")
-		genericError(w, http.StatusInternalServerError, "internal error")
+		return err
 	}
 }
 
-func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+func invalidRequest(err error) error {
+	return &statusError{status: http.StatusBadRequest, message: "invalid request", err: err}
 }
-func (s *Server) readiness(w http.ResponseWriter, r *http.Request) {
-	if err := s.ready(r); err != nil {
-		genericError(w, http.StatusServiceUnavailable, "not ready")
+
+func (s *Server) writeApplicationError(w http.ResponseWriter, err error) {
+	mapped := s.applicationError(err)
+	var statusErr *statusError
+	if errors.As(mapped, &statusErr) {
+		genericError(w, statusErr.status, statusErr.message)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	s.logger.Error("HTTP request failed", "error_type", "internal")
+	genericError(w, http.StatusInternalServerError, "internal error")
 }
+
+func (s *Server) handleHTTPError(_ context.Context, w http.ResponseWriter, _ *http.Request, err error) {
+	status := ogenerrors.ErrorCode(err)
+	message := "invalid request"
+
+	var statusErr *statusError
+	if errors.As(err, &statusErr) {
+		status = statusErr.status
+		message = statusErr.message
+	} else if status == http.StatusUnsupportedMediaType {
+		message = "application/json required"
+	} else if status >= http.StatusInternalServerError {
+		message = "internal error"
+		s.logger.Error("HTTP request failed", "error_type", "internal")
+	}
+
+	genericError(w, status, message)
+}
+
 func (s *Server) recover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
@@ -201,11 +281,13 @@ func (s *Server) recover(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
 }
+
 func genericError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }

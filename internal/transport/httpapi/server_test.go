@@ -38,7 +38,11 @@ func setupHTTP(t *testing.T) (http.Handler, *sqlite.Store, domain.Application) {
 		t.Fatal(err)
 	}
 	app, _ := service.Application(context.Background(), "app")
-	return httpapi.New(service, 1024, logger, func(r *http.Request) error { return store.Ping(r.Context()) }), store, app
+	handler, err := httpapi.New(service, 1024, logger, store.Ping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler, store, app
 }
 
 func perform(handler http.Handler, method, path, origin string, body []byte) *httptest.ResponseRecorder {
@@ -65,6 +69,10 @@ func TestHTTPAPIRegistrationTopicsDeleteAndOrigin(t *testing.T) {
 	}
 	if rec.Header().Get("Access-Control-Allow-Origin") != "https://app.example" {
 		t.Fatal("missing exact CORS origin")
+	}
+	preflight := perform(handler, http.MethodOptions, "/v1/applications/app/subscriptions", "https://app.example", nil)
+	if preflight.Code != http.StatusNoContent || preflight.Header().Get("Access-Control-Allow-Methods") == "" {
+		t.Fatalf("preflight response %d: %v", preflight.Code, preflight.Header())
 	}
 	if bytes.Contains(rec.Body.Bytes(), []byte("private")) {
 		t.Fatal("config leaked private data")
@@ -95,6 +103,23 @@ func TestHTTPAPIRegistrationTopicsDeleteAndOrigin(t *testing.T) {
 	rec = perform(handler, http.MethodDelete, "/v1/applications/app/subscriptions/"+response.ID, "https://app.example", nil)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("idempotent delete status %d", rec.Code)
+	}
+}
+
+func TestHTTPOpenAPIValidation(t *testing.T) {
+	handler, _, _ := setupHTTP(t)
+	rec := perform(handler, http.MethodPut, "/v1/applications/app/subscriptions/id/topics", "https://app.example", []byte(`{"allTopics":false,"topics":[],"unknown":true}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field status %d: %s", rec.Code, rec.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/applications/app/subscriptions", bytes.NewReader([]byte(`{}`)))
+	req.Header.Set("Origin", "https://app.example")
+	req.Header.Set("Content-Type", "text/plain")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("content type status %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
